@@ -21,6 +21,17 @@ pub fn state_path() -> Result<PathBuf> {
     Ok(config_dir()?.join("state.json"))
 }
 
+/// Legacy JSON history (migrated once into SQLite, then renamed to `.bak`).
+#[allow(dead_code)]
+pub fn history_json_path() -> Result<PathBuf> {
+    Ok(config_dir()?.join("history.json"))
+}
+
+/// Primary fasting history store (SQLite).
+pub fn history_db_path() -> Result<PathBuf> {
+    Ok(config_dir()?.join("history.db"))
+}
+
 pub fn autostart_desktop_path() -> Result<PathBuf> {
     let dir = dirs::config_dir()
         .context("could not resolve XDG config directory")?

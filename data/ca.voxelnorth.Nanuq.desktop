@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Nanuq
-GenericName=Fasting Tracker
+Name=Nanuq: Fasting Timer & Tracker
+GenericName=Fasting Timer & Tracker
 Comment=Canadian fasting tracker — endure and renew
 # install-local.sh rewrites Exec/TryExec to the absolute binary path
 Exec=nanuq
@@ -10,7 +10,7 @@ TryExec=nanuq
 Icon=ca.voxelnorth.Nanuq
 Terminal=false
 Categories=Utility;GTK;Clock;
-Keywords=fasting;timer;health;intermittent;nanuq;
+Keywords=nanuq;fasting;fast;timer;tracker;health;intermittent;countdown;
 StartupNotify=true
 StartupWMClass=ca.voxelnorth.Nanuq
 DBusActivatable=false

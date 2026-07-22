@@ -1,4 +1,4 @@
-use chrono::{DateTime, Duration, Local, Utc};
+use chrono::{DateTime, Duration, Local, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::config::format_hms;
@@ -178,11 +178,44 @@ impl FastSession {
         }
     }
 
+    /// Compact text for the panel next to the tray icon (Ayatana label).
+    /// Empty when idle so only the polar-bear icon shows.
+    pub fn tray_label(&self, show_seconds: bool) -> String {
+        let now = Utc::now();
+        match self.phase {
+            SessionPhase::Idle => String::new(),
+            SessionPhase::Active => match self.mode {
+                FastMode::CountUp => format_hms(self.elapsed_secs(now), show_seconds),
+                FastMode::Countdown => {
+                    let left = self.remaining_secs(now).unwrap_or(0);
+                    format!("{} left", format_hms(left, show_seconds))
+                }
+            },
+            SessionPhase::Completed => "Done!".into(),
+        }
+    }
+
+    /// Width guide so the panel doesn't jitter as digits change.
+    pub fn tray_label_guide(show_seconds: bool) -> &'static str {
+        if show_seconds {
+            "99h 99m 99s left"
+        } else {
+            "99h 99m left"
+        }
+    }
+
     pub fn status_line(&self) -> String {
         let now = Utc::now();
         let since = self
             .local_start_label()
             .map(|s| format!(" · since {s}"))
+            .unwrap_or_default();
+        let until = self
+            .local_end_label()
+            .map(|s| match self.phase {
+                SessionPhase::Completed => format!(" · ended {s}"),
+                _ => format!(" · ends {s}"),
+            })
             .unwrap_or_default();
         match self.phase {
             SessionPhase::Idle => "Not fasting".into(),
@@ -196,7 +229,7 @@ impl FastSession {
                 FastMode::Countdown => {
                     let target = self.target_duration_secs.unwrap_or(0);
                     format!(
-                        "Timed fast · {} left of {}{since}",
+                        "Timed fast · {} left of {}{since}{until}",
                         format_hms(self.remaining_secs(now).unwrap_or(0), true),
                         format_hms(target, false)
                     )
@@ -206,7 +239,7 @@ impl FastSession {
                 let target = self
                     .target_duration_secs
                     .unwrap_or_else(|| self.elapsed_secs(now));
-                format!("Completed · {}{since}", format_hms(target, false))
+                format!("Completed · {}{since}{until}", format_hms(target, false))
             }
         }
     }
@@ -216,6 +249,46 @@ impl FastSession {
             let local: DateTime<Local> = t.with_timezone(&Local);
             local.format("%a %H:%M").to_string()
         })
+    }
+
+    /// Planned or actual end instant for timed/completed sessions.
+    /// Free (count-up) fasts have no end while active.
+    pub fn end_at(&self) -> Option<DateTime<Utc>> {
+        let start = self.started_at?;
+        match self.phase {
+            SessionPhase::Idle => None,
+            SessionPhase::Active => match self.mode {
+                FastMode::Countdown => {
+                    let target = self.target_duration_secs?;
+                    Some(start + Duration::seconds(target as i64))
+                }
+                FastMode::CountUp => None,
+            },
+            SessionPhase::Completed => {
+                let target = self
+                    .target_duration_secs
+                    .unwrap_or_else(|| self.elapsed_secs(Utc::now()));
+                Some(start + Duration::seconds(target as i64))
+            }
+        }
+    }
+
+    /// Local wall-clock label for the end, e.g. `"Thu 07:10"`.
+    pub fn local_end_label(&self) -> Option<String> {
+        self.end_at().map(|t| {
+            let local: DateTime<Local> = t.with_timezone(&Local);
+            local.format("%a %H:%M").to_string()
+        })
+    }
+
+    /// Tray menu line for end time, e.g. `"Ends Thu 07:10"` / `"Ended Thu 07:10"`.
+    pub fn tray_end_line(&self) -> Option<String> {
+        let label = self.local_end_label()?;
+        match self.phase {
+            SessionPhase::Active => Some(format!("Ends {label}")),
+            SessionPhase::Completed => Some(format!("Ended {label}")),
+            SessionPhase::Idle => None,
+        }
     }
 }
 
@@ -230,11 +303,34 @@ fn clamp_start(started_at: DateTime<Utc>) -> DateTime<Utc> {
 }
 
 /// Build a start time from “hours and minutes ago”.
+#[allow(dead_code)]
 pub fn start_time_from_ago(hours_ago: u64, minutes_ago: u64) -> DateTime<Utc> {
     let total_mins = hours_ago.saturating_mul(60).saturating_add(minutes_ago);
     // Cap at 30 days so a typo can’t create absurd history.
     let total_mins = total_mins.min(30 * 24 * 60);
     Utc::now() - Duration::minutes(total_mins as i64)
+}
+
+/// Build a start time from a local calendar date + clock time.
+/// Future times are clamped to now (same rule as other start helpers).
+pub fn start_time_from_local(
+    year: i32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+) -> DateTime<Utc> {
+    let Some(naive_date) = chrono::NaiveDate::from_ymd_opt(year, month, day) else {
+        return Utc::now();
+    };
+    let Some(naive_dt) = naive_date.and_hms_opt(hour.min(23), minute.min(59), 0) else {
+        return Utc::now();
+    };
+    let local = match Local.from_local_datetime(&naive_dt) {
+        chrono::LocalResult::Single(dt) | chrono::LocalResult::Ambiguous(dt, _) => dt,
+        chrono::LocalResult::None => return Utc::now(),
+    };
+    clamp_start(local.with_timezone(&Utc))
 }
 
 #[cfg(test)]
@@ -304,5 +400,25 @@ mod tests {
         // Backdate to 2 hours ago → 1h target already done.
         assert!(s.set_started_at(Utc::now() - Duration::hours(2)));
         assert_eq!(s.phase, SessionPhase::Completed);
+    }
+
+    #[test]
+    fn tray_label_idle_is_empty() {
+        let s = FastSession::default();
+        assert_eq!(s.tray_label(true), "");
+        assert_eq!(s.tray_label(false), "");
+    }
+
+    #[test]
+    fn tray_label_countdown_includes_seconds_when_enabled() {
+        let mut s = FastSession::default();
+        let start = Utc::now() - Duration::seconds(90);
+        s.start_countdown_at(3600, start);
+        let with = s.tray_label(true);
+        let without = s.tray_label(false);
+        assert!(with.contains('s'), "expected seconds in {with}");
+        assert!(with.ends_with(" left"), "expected ' left' in {with}");
+        assert!(!without.contains('s') || without.starts_with('0'), "no seconds: {without}");
+        assert!(without.ends_with(" left"), "expected ' left' in {without}");
     }
 }

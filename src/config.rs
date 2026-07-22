@@ -86,12 +86,13 @@ impl Config {
             let contents = format!(
                 r#"[Desktop Entry]
 Type=Application
-Name=Nanuq
+Name=Nanuq: Fasting Timer & Tracker
 Comment=Canadian fasting tracker — resumes your fast after login
 Exec={exe} --background
 Icon=ca.voxelnorth.Nanuq
 Terminal=false
 Categories=Utility;GTK;
+Keywords=nanuq;fasting;fast;timer;tracker;
 X-GNOME-Autostart-enabled=true
 X-GNOME-Autostart-Delay=3
 "#

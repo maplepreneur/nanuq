@@ -9,6 +9,7 @@ use gtk4::prelude::*;
 use tracing::{error, info, warn};
 
 use crate::config::Config;
+use crate::history;
 use crate::notify;
 use crate::paths;
 use crate::settings_ui;
@@ -69,6 +70,15 @@ pub fn run(opts: LaunchOpts) -> glib::ExitCode {
                 if let Err(e) = state::save_session(&session) {
                     error!("save restored session: {e}");
                 }
+            }
+            // Log a fast that finished while we were offline (or is still Completed).
+            if session.phase == SessionPhase::Completed {
+                let ended = session
+                    .started_at
+                    .zip(session.target_duration_secs)
+                    .map(|(start, t)| start + chrono::Duration::seconds(t as i64))
+                    .unwrap_or_else(Utc::now);
+                history::record_session_best_effort(&session, ended);
             }
             if session.is_active() {
                 info!(
@@ -282,11 +292,7 @@ fn handle_command(app: &libadwaita::Application, shared: &SharedRc, cmd: TrayCom
             );
         }
         TrayCommand::Stop => {
-            with_shared(shared, |s| {
-                s.session.stop();
-                persist_session(s);
-            });
-            push_tray(shared);
+            end_session(shared);
             info!("fast stopped — saved to disk");
         }
         TrayCommand::OpenSettings => open_settings(app, shared),
@@ -326,6 +332,7 @@ fn start_timed_at(
         if s.session.needs_celebration() {
             let dur = s.session.target_duration_secs.unwrap_or(duration_secs);
             celebrate = Some((s.config.clone(), dur));
+            history::record_session_best_effort(&s.session, Utc::now());
             s.session.mark_notified();
             persist_session(s);
         }
@@ -354,6 +361,7 @@ fn apply_start_time(shared: &SharedRc, started_at: chrono::DateTime<chrono::Utc>
                 .target_duration_secs
                 .unwrap_or_else(|| s.session.elapsed_secs(Utc::now()));
             celebrate = Some((s.config.clone(), dur));
+            history::record_session_best_effort(&s.session, Utc::now());
             s.session.mark_notified();
         }
         persist_session(s);
@@ -368,6 +376,18 @@ fn apply_start_time(shared: &SharedRc, started_at: chrono::DateTime<chrono::Utc>
     );
 }
 
+/// Stop or clear the current session, logging it to history when eligible.
+fn end_session(shared: &SharedRc) {
+    with_shared(shared, |s| {
+        if s.session.has_start_time() {
+            history::record_session_best_effort(&s.session, Utc::now());
+        }
+        s.session.stop();
+        persist_session(s);
+    });
+    push_tray(shared);
+}
+
 fn tick(shared: &SharedRc) {
     let mut celebrate = None;
     with_shared(shared, |s| {
@@ -375,6 +395,7 @@ fn tick(shared: &SharedRc) {
         if s.session.poll_completion(now) {
             info!("countdown reached zero");
             // Persist Completed phase immediately (before celebration side-effects).
+            history::record_session_best_effort(&s.session, now);
             persist_session(s);
         }
         if s.session.needs_celebration() {
@@ -383,6 +404,8 @@ fn tick(shared: &SharedRc) {
                 .target_duration_secs
                 .unwrap_or_else(|| s.session.elapsed_secs(now));
             celebrate = Some((s.config.clone(), dur));
+            // Ensure completed timed fasts are logged even if poll already ran.
+            history::record_session_best_effort(&s.session, now);
             s.session.mark_notified();
             persist_session(s);
         }
@@ -395,9 +418,14 @@ fn tick(shared: &SharedRc) {
 
 fn push_tray(shared: &SharedRc) {
     with_shared(shared, |s| {
-        let title = s.session.tray_title(s.config.tray_show_seconds);
+        let show_secs = s.config.tray_show_seconds;
+        let title = s.session.tray_title(show_secs);
+        let label = s.session.tray_label(show_secs);
+        let label_guide = FastSession::tray_label_guide(show_secs).to_string();
         let _ = s.tray_tx.send(TrayUpdate::Refresh {
             title,
+            label,
+            label_guide,
             session: s.session.clone(),
             config: s.config.clone(),
         });
@@ -445,11 +473,7 @@ fn open_settings(app: &libadwaita::Application, shared: &SharedRc) {
         on_stop: {
             let shared = Rc::clone(shared);
             Rc::new(move || {
-                with_shared(&shared, |s| {
-                    s.session.stop();
-                    persist_session(s);
-                });
-                push_tray(&shared);
+                end_session(&shared);
             })
         },
     };

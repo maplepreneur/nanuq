@@ -13,6 +13,7 @@ Endure the fast. Renew when it’s done.
 - **Timed fast (countdown)** — set a custom duration or use presets (12h, 16h, 18h, 20h, 24h…)
 - **Celebration** — desktop notification + loud bundled ta-da when a countdown finishes
 - **Settings** — durations, sound, notifications, autostart
+- **History** — contribution graph, streaks, totals, and a log of past free/timed fasts
 - **Survives restart & sleep** — wall-clock based session state in `~/.config/nanuq/`
 
 ## Requirements
@@ -52,7 +53,8 @@ Then open **Nanuq** from the dash / app grid, or run `nanuq` if `~/.cargo/bin` i
 | Settings | Tray → **Settings**, or click the dash icon while running |
 
 Config: `~/.config/nanuq/config.toml`  
-Session: `~/.config/nanuq/state.json`
+Session: `~/.config/nanuq/state.json`  
+History: `~/.config/nanuq/history.db` (SQLite; legacy `history.json` is imported once)
 
 ### Survives sleep, logout, and reboot
 
